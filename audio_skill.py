@@ -25,16 +25,22 @@ DEFAULT_MODELS = {
     "openai": "gpt-4o-mini",
     "claude": "claude-haiku-5-5",
     "gemini": "gemini-2.5-flash",
+    "ollama": "llama3.2",
 }
+# None = no necesita clave (opciones locales y gratuitas)
 ENV_KEYS = {
     "openai": "OPENAI_API_KEY",
     "claude": "ANTHROPIC_API_KEY",
     "gemini": "GEMINI_API_KEY",
+    "ollama": None,
+    "local": None,
 }
 LISTEN_MODELS = {
     "gemini": "gemini-2.5-flash",
     "openai": "gpt-4o-audio-preview",
 }
+LOCAL_LISTEN_MODEL = "MIT/ast-finetuned-audioset-10-10-0.4593"
+OLLAMA_URL = "http://localhost:11434/v1"
 
 LISTEN_PROMPT = (
     "Escucha el audio y descríbelo en español con el mayor detalle posible: "
@@ -204,12 +210,39 @@ def listen_openai(api_key, wav_path, prompt):
     return resp.choices[0].message.content
 
 
-LISTENERS = {"gemini": listen_gemini, "openai": listen_openai}
+def listen_local(api_key, wav_path, prompt):
+    """Etiquetado de sonidos gratis y sin conexión (AST entrenado con AudioSet)."""
+    import librosa
+    from transformers import pipeline
+
+    y, sr = librosa.load(wav_path, sr=SAMPLE_RATE, mono=True)
+    if len(y) == 0:
+        return "El audio está vacío."
+    print("Cargando modelo de etiquetas de audio (la primera vez descarga unos 350 MB)...")
+    clf = pipeline("audio-classification", model=LOCAL_LISTEN_MODEL)
+
+    win = 10 * sr
+    chunks = [y[i:i + win] for i in range(0, len(y), win) if len(y[i:i + win]) >= sr] or [y]
+    totals, timeline = {}, []
+    for n, chunk in enumerate(chunks):
+        res = clf({"raw": chunk, "sampling_rate": sr}, top_k=10)
+        timeline.append(f"  {fmt_time(n * 10)}: " + ", ".join(f"{r['label']} ({r['score']:.0%})" for r in res[:3]))
+        for r in res:
+            totals[r["label"]] = totals.get(r["label"], 0) + r["score"] / len(chunks)
+    top = sorted(totals.items(), key=lambda item: -item[1])[:10]
+    return (
+        "Sonidos detectados (modelo AudioSet, etiquetas en inglés, promedio de todo el audio):\n  "
+        + ", ".join(f"{label} ({score:.0%})" for label, score in top)
+        + "\nPor tramos de 10 s:\n" + "\n".join(timeline)
+    )
 
 
-def send_openai(api_key, text, model="gpt-4o-mini", system=None):
+LISTENERS = {"gemini": listen_gemini, "openai": listen_openai, "local": listen_local}
+
+
+def send_openai(api_key, text, model="gpt-4o-mini", system=None, base_url=None):
     from openai import OpenAI
-    client = OpenAI(api_key=api_key)
+    client = OpenAI(api_key=api_key, base_url=base_url)
     messages = []
     if system:
         messages.append({"role": "system", "content": system})
@@ -236,10 +269,22 @@ def send_gemini(api_key, text, model="gemini-2.5-flash", system=None):
     return client.models.generate_content(model=model, contents=text, config=config).text
 
 
+def send_ollama(api_key, text, model="llama3.2", system=None):
+    """Modelos locales y gratis con Ollama (API compatible con OpenAI)."""
+    import openai
+    try:
+        return send_openai("ollama", text, model=model, system=system,
+                           base_url=os.getenv("OLLAMA_BASE_URL", OLLAMA_URL))
+    except openai.APIConnectionError:
+        raise SystemExit("No se pudo conectar con Ollama. Instálalo, arráncalo (ollama serve) "
+                         f"y descarga el modelo: ollama pull {model}")
+
+
 PROVIDERS = {
     "openai": send_openai,
     "claude": send_claude,
     "gemini": send_gemini,
+    "ollama": send_ollama,
 }
 
 
@@ -250,6 +295,8 @@ def process_text(provider, api_key, text, model=None, system=None):
 
 
 def get_key(provider, api_key=None):
+    if ENV_KEYS[provider] is None:
+        return "local"
     return api_key or os.getenv(ENV_KEYS[provider])
 
 
@@ -258,7 +305,10 @@ def choose_listener(provider, listener=None):
         return listener
     if provider in LISTENERS:
         return provider
-    return "gemini" if os.getenv(ENV_KEYS["gemini"]) else "openai"
+    for name in ("gemini", "openai"):
+        if os.getenv(ENV_KEYS[name]):
+            return name
+    return "local"
 
 
 def build_prompt(context, history, question):
@@ -366,7 +416,8 @@ def main():
     parser.add_argument("--listen", action="store_true",
                         help="Escuchar el audio: análisis local + descripción de un modelo con audio nativo")
     parser.add_argument("--listener", choices=list(LISTENERS),
-                        help="Modelo que escucha el audio (por defecto gemini si hay GEMINI_API_KEY, si no openai)")
+                        help="Quién escucha el audio: gemini/openai (nube) o local (gratis, sin conexión). "
+                             "Por defecto gemini u openai si hay clave, si no local")
     parser.add_argument("--ask", help="Pregunta concreta sobre el audio")
     parser.add_argument("--chat", action="store_true", help="Seguir preguntando por texto sobre el audio")
     parser.add_argument("--max-seconds", type=float, default=300, help="Máximo de segundos a analizar con --listen")

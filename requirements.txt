@@ -3,6 +3,7 @@ sounddevice
 numpy
 soundfile
 librosa
+transformers
 openai
 anthropic
 google-genai

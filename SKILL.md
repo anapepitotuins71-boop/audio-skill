@@ -29,6 +29,23 @@ export ANTHROPIC_API_KEY="sk-ant-..."
 export GEMINI_API_KEY="AIza..."
 ```
 
+## Opciones gratuitas
+
+Whisper ya es gratis y corre en tu equipo. Para no pagar nada más:
+
+- **`--provider ollama`**: un modelo de lenguaje local con [Ollama](https://ollama.com). Sin clave ni coste, funciona sin conexión.
+- **`--listener local`**: etiquetado de sonidos local (modelo AST entrenado con AudioSet: géneros, instrumentos, voz, ambiente). Sin clave ni coste; la primera vez descarga unos 350 MB.
+- **Gemini** tiene un nivel gratuito con límites de uso (consulta los límites vigentes en Google AI Studio). Si usas el nivel gratuito, Google puede usar tus datos para mejorar sus productos.
+
+Todo gratis y sin conexión (tras las descargas):
+
+```bash
+ollama pull llama3.2
+python audio_skill.py --file cancion.mp3 --provider ollama --listen --listener local --chat
+```
+
+OpenAI y Anthropic (Claude) son de pago.
+
 ## Uso
 
 Procesar un video (extrae el audio automáticamente):
@@ -77,8 +94,10 @@ todo llega a la IA como texto:
 1. **Transcripción** con Whisper.
 2. **Análisis local** con librosa: duración, tempo (BPM), tonalidad estimada,
    energía por tramos, brillo del timbre y proporción de voz frente a música/ambiente.
-3. **Oído nativo**: un modelo con audio nativo (Gemini u OpenAI) escucha el audio
+3. **Oído**: un modelo con audio nativo (Gemini u OpenAI) escucha el audio
    y describe género, instrumentos, voz, ánimo, estructura y sonidos de fondo.
+   Alternativa gratuita: `--listener local` da etiquetas de sonido (por ejemplo
+   "Pop music", "Guitar", "Singing") en lugar de una descripción redactada.
 
 Escuchar un audio o video con Claude:
 
@@ -98,7 +117,7 @@ Conversar sobre el audio (línea vacía o Ctrl+D para salir):
 python audio_skill.py --file cancion.mp3 --provider claude --listen --chat
 ```
 
-Elegir qué modelo escucha (por defecto Gemini si hay `GEMINI_API_KEY`, si no OpenAI):
+Elegir quién escucha (por defecto Gemini u OpenAI si hay clave; si no, `local`, que es gratis):
 
 ```bash
 python audio_skill.py --file cancion.mp3 --provider claude --listen --listener openai
@@ -135,12 +154,15 @@ la respuesta es directamente la descripción del propio modelo.
 | OpenAI | gpt-4o-mini | No (texto) | Respuestas rápidas y baratas |
 | OpenAI | gpt-4o-audio-preview | Sí | Solo como oyente con `--listen` |
 | Anthropic | claude-haiku-5-5 | No | Razona sobre el texto del audio |
-| Google | gemini-2.5-flash | Sí | Respuestas y oyente con `--listen` |
+| Google | gemini-2.5-flash | Sí | Respuestas y oyente con `--listen` (hay nivel gratuito con límites) |
+| Ollama (local) | llama3.2 | No | Gratis, sin conexión. Otro modelo: `--model` |
+| Local (AST) | MIT/ast-finetuned-audioset-10-10-0.4593 | Etiquetas | Gratis, solo como `--listener local` |
 
 ## Limitaciones
 
 - Claude no oye el audio directamente: "oye" a través de la transcripción, el informe de librosa y la descripción de otro modelo. Si ese modelo se equivoca, Claude también.
 - El reconocimiento de canciones por la melodía no es fiable; sin letra audible, un título acertado es casi siempre casualidad.
+- `--listener local` solo da etiquetas de sonido (en inglés), no una descripción ni la letra: es menos rico que Gemini u OpenAI.
 - Whisper puede inventar texto en tramos de música sin voz.
 - Con `--listen` solo se analizan los primeros `--max-seconds` segundos.
 - Tempo y tonalidad son estimaciones y pueden fallar (por ejemplo, el doble o la mitad del tempo real).
