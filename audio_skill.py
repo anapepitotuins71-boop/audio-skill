@@ -172,6 +172,9 @@ def analyze_audio(wav_path, segments):
         return "El audio está vacío."
     duration = len(y) / sr
     lines = [f"Duración analizada: {fmt_time(duration)} ({duration:.1f} s)"]
+    if float(np.abs(y).max()) < 1e-3:
+        lines.append("El audio es silencio (volumen casi nulo): no hay música ni voz que analizar.")
+        return "\n".join(lines)
 
     tempo = librosa.beat.beat_track(y=y, sr=sr)[0]
     lines.append(f"Tempo estimado: {float(np.atleast_1d(tempo)[0]):.0f} BPM")
@@ -473,7 +476,8 @@ def handle_audio(wav_path, args):
         system = system or LISTEN_SYSTEM
 
     if not any(get_key(p, args.api_key if p == args.provider else None) for p in chain):
-        print(f"Falta API key para {args.provider}. Configúrala con: python audio_skill.py --setup")
+        quien = "ninguna API" if args.provider == "auto" else f"la API {args.provider}"
+        print(f"No hay clave configurada para {quien}. Configúrala con: python audio_skill.py --setup")
         return text
 
     history = []
