@@ -113,8 +113,8 @@ def load_whisper(model_name="base"):
     return whisper.load_model(model_name)
 
 
-def transcribe(model, audio_path):
-    result = model.transcribe(audio_path, language="es")
+def transcribe(model, audio_path, language="es"):
+    result = model.transcribe(audio_path, language=None if language == "auto" else language)
     return result.get("text", ""), result.get("language", "es"), result.get("segments", [])
 
 
@@ -448,7 +448,7 @@ def handle_audio(wav_path, args):
     """Transcribe, opcionalmente 'escucha' y envía a la IA. Sirve para --file y --mic."""
     model_w = load_whisper(args.whisper_model)
     print("Transcribiendo...")
-    text, lang, segments = transcribe(model_w, wav_path)
+    text, lang, segments = transcribe(model_w, wav_path, args.language)
     print(f"\n=== TRANSCRIPCIÓN ({lang}) ===\n{text}\n")
 
     if args.transcribe_only:
@@ -539,6 +539,8 @@ def main():
     parser.add_argument("--system", help="Prompt del sistema")
     parser.add_argument("--transcribe-only", action="store_true", help="Solo transcribir")
     parser.add_argument("--whisper-model", default="base", choices=["tiny", "base", "small", "medium", "large"])
+    parser.add_argument("--language", default="es",
+                        help="Idioma hablado/cantado (es, en, ...) o 'auto' para detectarlo. Por defecto es")
     parser.add_argument("--api-key", help="API key del proveedor")
     parser.add_argument("--listen", action="store_true",
                         help="Escuchar el audio: análisis local + descripción de un modelo con audio nativo")

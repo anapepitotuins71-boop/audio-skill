@@ -170,6 +170,12 @@ Elegir quién escucha (por defecto Gemini u OpenAI si hay clave; si no, `local`,
 python audio_skill.py --file cancion.mp3 --provider claude --listen --listener openai
 ```
 
+Idioma del audio (por defecto español; usa `auto` para detectarlo o `en`, `fr`... para otro):
+
+```bash
+python audio_skill.py --file song.mp3 --listen --language auto
+```
+
 Limitar los segundos analizados (por defecto 300):
 
 ```bash
@@ -211,6 +217,7 @@ la respuesta es directamente la descripción del propio modelo.
 - Claude no oye el audio directamente: "oye" a través de la transcripción, el informe de librosa y la descripción de otro modelo. Si ese modelo se equivoca, Claude también.
 - El reconocimiento de canciones por la melodía no es fiable; sin letra audible, un título acertado es casi siempre casualidad.
 - `--listener local` solo da etiquetas de sonido (en inglés), no una descripción ni la letra: es menos rico que Gemini u OpenAI.
+- Whisper falla con rap o canciones con mucho ritmo y base instrumental: puede devolver una o dos palabras en vez de la letra. Sin letra fiable, la skill no puede decir qué canción es.
 - Whisper puede inventar texto en tramos de música sin voz.
 - Con `--listen` solo se analizan los primeros `--max-seconds` segundos.
 - Tempo y tonalidad son estimaciones y pueden fallar (por ejemplo, el doble o la mitad del tempo real).

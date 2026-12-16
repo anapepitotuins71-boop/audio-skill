@@ -68,7 +68,8 @@ Acertó la tonalidad del título y detectó violín y violonchelo sin voz. El te
 ## Limitaciones
 
 - Claude no oye audio directamente: "oye" a través de la transcripción, el análisis y la descripción de otro modelo.
-- Reconocer una canción solo por la melodía no es fiable.
+- No identifica canciones: no usa huella de audio. Solo puede deducirlas de la letra transcrita, y Whisper falla con rap y músicas con mucho ritmo (en una prueba con 15 s de una canción de rap devolvió una o dos palabras).
+- El idioma por defecto es español; usa `--language auto` o `--language en` para otros.
 - Tempo y tonalidad son estimaciones.
 - Con `--listen` solo se analizan los primeros 300 segundos (`--max-seconds`).
 - Si usas el nivel gratuito de una API, el proveedor puede usar tus datos; revisa sus condiciones.
