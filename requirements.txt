@@ -2,6 +2,7 @@ openai-whisper
 sounddevice
 numpy
 soundfile
+librosa
 openai
 anthropic
-google-generativeai
+google-genai
