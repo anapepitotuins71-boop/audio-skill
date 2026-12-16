@@ -26,12 +26,14 @@ DEFAULT_MODELS = {
     "claude": "claude-haiku-5-5",
     "gemini": "gemini-2.5-flash",
     "ollama": "llama3.2",
+    "groq": "llama-3.1-8b-instant",
 }
 # None = no necesita clave (opciones locales y gratuitas)
 ENV_KEYS = {
     "openai": "OPENAI_API_KEY",
     "claude": "ANTHROPIC_API_KEY",
     "gemini": "GEMINI_API_KEY",
+    "groq": "GROQ_API_KEY",
     "ollama": None,
     "local": None,
 }
@@ -41,6 +43,7 @@ LISTEN_MODELS = {
 }
 LOCAL_LISTEN_MODEL = "MIT/ast-finetuned-audioset-10-10-0.4593"
 OLLAMA_URL = "http://localhost:11434/v1"
+GROQ_URL = "https://api.groq.com/openai/v1"
 
 LISTEN_PROMPT = (
     "Escucha el audio y descríbelo en español con el mayor detalle posible: "
@@ -280,10 +283,16 @@ def send_ollama(api_key, text, model="llama3.2", system=None):
                          f"y descarga el modelo: ollama pull {model}")
 
 
+def send_groq(api_key, text, model="llama-3.1-8b-instant", system=None):
+    """Groq: API con nivel gratuito (solo texto), compatible con OpenAI."""
+    return send_openai(api_key, text, model=model, system=system, base_url=GROQ_URL)
+
+
 PROVIDERS = {
     "openai": send_openai,
     "claude": send_claude,
     "gemini": send_gemini,
+    "groq": send_groq,
     "ollama": send_ollama,
 }
 

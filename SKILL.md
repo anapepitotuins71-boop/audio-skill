@@ -27,15 +27,37 @@ brew install ffmpeg
 export OPENAI_API_KEY="sk-..."
 export ANTHROPIC_API_KEY="sk-ant-..."
 export GEMINI_API_KEY="AIza..."
+export GROQ_API_KEY="gsk_..."
 ```
 
 ## Opciones gratuitas
 
 Whisper ya es gratis y corre en tu equipo. Para no pagar nada más:
 
-- **`--provider ollama`**: un modelo de lenguaje local con [Ollama](https://ollama.com). Sin clave ni coste, funciona sin conexión.
-- **`--listener local`**: etiquetado de sonidos local (modelo AST entrenado con AudioSet: géneros, instrumentos, voz, ambiente). Sin clave ni coste; la primera vez descarga unos 350 MB.
-- **Gemini** tiene un nivel gratuito con límites de uso (consulta los límites vigentes en Google AI Studio). Si usas el nivel gratuito, Google puede usar tus datos para mejorar sus productos.
+**APIs con nivel gratuito (sin tarjeta, con límites de uso):**
+
+- **Gemini (recomendado)**: crea una clave en [Google AI Studio](https://aistudio.google.com/apikey) sin activar facturación. Entiende audio de forma nativa, así que con una sola clave gratis funciona todo `--listen`. Los límites cambian: consúltalos en AI Studio. En el nivel gratuito, Google puede usar tus datos para mejorar sus productos.
+- **Groq** (`--provider groq`, variable `GROQ_API_KEY`): modelos de lenguaje de texto con nivel gratuito. No oye audio; sirve para responder sobre la transcripción y el informe. Los límites y los modelos disponibles cambian: si el modelo por defecto ya no existe, usa `--model`.
+
+**Local, sin API ni conexión:**
+
+- **`--provider ollama`**: un modelo de lenguaje local con [Ollama](https://ollama.com).
+- **`--listener local`**: etiquetado de sonidos local (modelo AST entrenado con AudioSet). La primera vez descarga unos 350 MB.
+
+Todo gratis con una sola clave:
+
+```bash
+export GEMINI_API_KEY="AIza..."
+python audio_skill.py --file cancion.mp3 --provider gemini --listen --chat
+```
+
+Gratis con Groq respondiendo y Gemini escuchando:
+
+```bash
+export GROQ_API_KEY="gsk_..."
+export GEMINI_API_KEY="AIza..."
+python audio_skill.py --file cancion.mp3 --provider groq --listen --chat
+```
 
 Todo gratis y sin conexión (tras las descargas):
 
@@ -44,7 +66,7 @@ ollama pull llama3.2
 python audio_skill.py --file cancion.mp3 --provider ollama --listen --listener local --chat
 ```
 
-OpenAI y Anthropic (Claude) son de pago.
+OpenAI y Anthropic (Claude) son de pago: no hay API gratuita de Claude.
 
 ## Uso
 
@@ -155,6 +177,7 @@ la respuesta es directamente la descripción del propio modelo.
 | OpenAI | gpt-4o-audio-preview | Sí | Solo como oyente con `--listen` |
 | Anthropic | claude-haiku-5-5 | No | Razona sobre el texto del audio |
 | Google | gemini-2.5-flash | Sí | Respuestas y oyente con `--listen` (hay nivel gratuito con límites) |
+| Groq | llama-3.1-8b-instant | No | Nivel gratuito, solo texto |
 | Ollama (local) | llama3.2 | No | Gratis, sin conexión. Otro modelo: `--model` |
 | Local (AST) | MIT/ast-finetuned-audioset-10-10-0.4593 | Etiquetas | Gratis, solo como `--listener local` |
 
