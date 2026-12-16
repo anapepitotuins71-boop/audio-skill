@@ -9,8 +9,9 @@ Muchos modelos, como Claude, no aceptan audio. Esta herramienta hace de "oídos"
 1. **Transcribe** la voz con Whisper (local y gratis).
 2. **Analiza la música** con librosa: tempo (BPM), tonalidad estimada, energía por tramos, brillo del timbre y cuánta voz hay frente a música.
 3. **Escucha** (opcional, `--listen`): un modelo con audio nativo (Gemini u OpenAI) describe género, instrumentos, ánimo y estructura. Sin claves, un modelo local etiqueta los sonidos (instrumentos, géneros, voz).
-4. **Responde** con Gemini, Groq, OpenAI, Claude u Ollama, y puedes seguir preguntando con `--chat`.
-5. **Respaldo automático**: si una API falla o se agota la cuota, pasa a la siguiente. Primero las gratuitas y, si las configuras, una de pago al final.
+4. **Identifica la canción** (opcional, `--identify`): reconoce el tema por huella de audio con AudD, aunque el trozo sea corto y no tenga letra.
+5. **Responde** con Gemini, Groq, OpenAI, Claude u Ollama, y puedes seguir preguntando con `--chat`.
+6. **Respaldo automático**: si una API falla o se agota la cuota, pasa a la siguiente. Primero las gratuitas y, si las configuras, una de pago al final.
 
 ## Instalación
 
@@ -46,6 +47,12 @@ python audio_skill.py --file video.mp4 --listen --ask "¿Qué instrumentos suena
 # Conversar sobre el audio (línea vacía para salir)
 python audio_skill.py --file video.mp4 --listen --chat
 
+# Saber qué canción es (huella de audio, necesita token de AudD)
+python audio_skill.py --file clip.mp3 --identify-only
+
+# Conversar sobre el audio con la canción ya identificada
+python audio_skill.py --file clip.mp3 --listen --identify --chat
+
 # Grabar 30 segundos del micrófono
 python audio_skill.py --mic --duration 30 --listen
 ```
@@ -68,11 +75,20 @@ Acertó la tonalidad del título y detectó violín y violonchelo sin voz. El te
 ## Limitaciones
 
 - Claude no oye audio directamente: "oye" a través de la transcripción, el análisis y la descripción de otro modelo.
-- No identifica canciones: no usa huella de audio. Solo puede deducirlas de la letra transcrita, y Whisper falla con rap y músicas con mucho ritmo (en una prueba con 15 s de una canción de rap devolvió una o dos palabras).
+- Reconocer canciones (`--identify`) usa AudD, que ofrece una prueba gratis limitada (unas 300 consultas) y después es de pago. No he podido probarlo con un token real. Sin él, la skill no identifica canciones: Whisper falla con rap y músicas con mucho ritmo (en una prueba con 15 s de una canción de rap devolvió una o dos palabras).
 - El idioma por defecto es español; usa `--language auto` o `--language en` para otros.
 - Tempo y tonalidad son estimaciones.
 - Con `--listen` solo se analizan los primeros 300 segundos (`--max-seconds`).
 - Si usas el nivel gratuito de una API, el proveedor puede usar tus datos; revisa sus condiciones.
+
+## Pruebas
+
+```bash
+pip install numpy soundfile librosa openai
+python tests/test_skill.py
+```
+
+Simulan Whisper y las APIs: no necesitan claves ni descargan modelos.
 
 ## Licencia
 

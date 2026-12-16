@@ -191,6 +191,24 @@ python audio_skill.py --mic --duration 20 --provider claude --listen --chat
 Si `--provider` es `gemini` o `openai` y no pasas `--ask`, `--chat` ni `--system`,
 la respuesta es directamente la descripción del propio modelo.
 
+## Identificar canciones
+
+Whisper solo transcribe voz: no sabe qué canción suena. Para eso existe `--identify`, que
+reconoce el tema por huella de audio con [AudD](https://audd.io), incluso con trozos cortos
+y sin letra:
+
+```bash
+python audio_skill.py --file clip.mp3 --identify-only
+```
+
+Con `--identify` (sin `-only`) el resultado se suma al contexto, y la IA puede hablar de la
+canción con `--ask` o `--chat`. Se envían a AudD unos 20 segundos del centro del audio.
+
+El token se configura con `--setup` (paso opcional), con la variable `AUDD_API_TOKEN` o con
+`--audd-token`. AudD ofrece una prueba gratis limitada (unas 300 consultas) y después es de
+pago: esta es la única función que puede costar dinero si superas la prueba y contratas un plan.
+AcoustID, otra opción gratuita, no sirve para trozos cortos.
+
 ## Cómo funciona
 
 1. **Entrada**: archivo de video/audio o micrófono en tiempo real.

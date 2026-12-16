@@ -37,6 +37,7 @@ ENV_KEYS = {
     "claude": "ANTHROPIC_API_KEY",
     "gemini": "GEMINI_API_KEY",
     "groq": "GROQ_API_KEY",
+    "audd": "AUDD_API_TOKEN",  # solo para --identify, no es un proveedor de chat
     "ollama": None,
     "local": None,
 }
@@ -56,7 +57,11 @@ KEY_INFO = {
                "Crea una cuenta, añade saldo en Billing y pulsa «Create new secret key»."),
     "claude": ("Anthropic (Claude)", "https://console.anthropic.com/settings/keys",
                "Crea una cuenta, añade saldo en Billing y pulsa «Create Key»."),
+    "audd": ("AudD (identificar canciones)", "https://audd.io",
+             "Regístrate y copia tu API token desde tu panel."),
 }
+AUDD_URL = "https://api.audd.io/"
+IDENTIFY_SECONDS = 20
 LOCAL_LISTEN_MODEL ="MIT/ast-finetuned-audioset-10-10-0.4593"
 OLLAMA_URL = "http://localhost:11434/v1"
 GROQ_URL = "https://api.groq.com/openai/v1"
@@ -208,6 +213,51 @@ def analyze_audio(wav_path, segments):
     return "\n".join(lines)
 
 
+def excerpt_wav(wav_path, seconds=IDENTIFY_SECONDS):
+    """Tramo central del WAV para identificar. Devuelve (ruta, es_temporal)."""
+    import soundfile as sf
+    data, sr = sf.read(wav_path)
+    n = int(seconds * sr)
+    if len(data) <= n:
+        return wav_path, False
+    start = (len(data) - n) // 2
+    fd, out = tempfile.mkstemp(suffix=".wav")
+    os.close(fd)
+    sf.write(out, data[start:start + n], sr)
+    return out, True
+
+
+def identify_song(token, wav_path):
+    """Reconoce la canción por huella de audio con AudD. Devuelve un dict o None."""
+    import urllib.request
+    import uuid
+
+    path, temp = excerpt_wav(wav_path)
+    try:
+        boundary = uuid.uuid4().hex
+        body = (f'--{boundary}\r\nContent-Disposition: form-data; name="api_token"\r\n\r\n{token}\r\n'
+                f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="clip.wav"\r\n'
+                "Content-Type: audio/wav\r\n\r\n").encode()
+        body += Path(path).read_bytes() + f"\r\n--{boundary}--\r\n".encode()
+        req = urllib.request.Request(AUDD_URL, data=body,
+                                     headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        resp = json.load(urllib.request.urlopen(req, timeout=60))
+    finally:
+        if temp:
+            os.unlink(path)
+    if resp.get("status") != "success":
+        raise RuntimeError((resp.get("error") or {}).get("error_message", "respuesta inesperada de AudD"))
+    return resp.get("result")
+
+
+def describe_song(song):
+    line = f"{song.get('artist', '?')} - {song.get('title', '?')}"
+    extra = ", ".join(str(song[k]) for k in ("album", "release_date") if song.get(k))
+    if extra:
+        line += f" ({extra})"
+    return line + (f"\n{song['song_link']}" if song.get("song_link") else "")
+
+
 def listen_gemini(api_key, wav_path, prompt):
     from google import genai
     from google.genai import types
@@ -353,7 +403,8 @@ def yes_no(question, default=False):
 
 def ask_key(provider, cfg):
     label, url, steps = KEY_INFO[provider]
-    print(f"\n--- {label} ({'de pago' if provider in PAID else 'gratis'}) ---")
+    tipo = "prueba gratis limitada, luego de pago" if provider == "audd" else "de pago" if provider in PAID else "gratis"
+    print(f"\n--- {label} ({tipo}) ---")
     if cfg["keys"].get(provider) and not yes_no("Ya tienes una clave guardada. ¿Reemplazarla?"):
         return
     if not yes_no(f"¿Tienes una API key de {label}?"):
@@ -383,6 +434,10 @@ def run_setup():
     choice = input("1) OpenAI   2) Claude (Anthropic)   Enter) saltar: ").strip()
     if choice in ("1", "2"):
         ask_key("openai" if choice == "1" else "claude", cfg)
+    print("\nOpcional: reconocer canciones por huella de audio (--identify) con AudD. "
+          "Tiene una prueba gratis limitada (unas 300 consultas) y después es de pago.")
+    if yes_no("¿Quieres configurarlo?"):
+        ask_key("audd", cfg)
     cfg["order"] = [p for p in DEFAULT_ORDER if cfg["keys"].get(p)]
     save_config(cfg)
     print("\nOrden de uso: " + (" → ".join(cfg["order"]) or "ninguna API configurada"))
@@ -444,8 +499,32 @@ def build_prompt(context, history, question):
     return "\n\n".join(parts)
 
 
+def do_identify(args, wav_path):
+    token = get_key("audd", args.audd_token)
+    if not token:
+        print("Falta el token de AudD para --identify. Configúralo con: python audio_skill.py --setup")
+        return None
+    print("Identificando la canción por huella de audio (AudD)...")
+    try:
+        song = identify_song(token, wav_path)
+    except Exception as e:
+        print(f"No se pudo identificar: {str(e)[:200]}", file=sys.stderr)
+        return None
+    if not song:
+        print("AudD no reconoce esta canción (puede ser un tramo sin música, un cover o una canción poco conocida).")
+        return None
+    print(f"\n=== CANCIÓN IDENTIFICADA ===\n{describe_song(song)}\n")
+    return song
+
+
 def handle_audio(wav_path, args):
     """Transcribe, opcionalmente 'escucha' y envía a la IA. Sirve para --file y --mic."""
+    song = None
+    if args.identify or args.identify_only:
+        song = do_identify(args, wav_path)
+        if args.identify_only:
+            return song
+
     model_w = load_whisper(args.whisper_model)
     print("Transcribiendo...")
     text, lang, segments = transcribe(model_w, wav_path, args.language)
@@ -457,6 +536,8 @@ def handle_audio(wav_path, args):
     chain = provider_chain(args.provider)
     main_provider = chain[0] if chain else args.provider
     context = f"Transcripción del audio (Whisper):\n{text}"
+    if song:
+        context += f"\n\nCanción identificada por huella de audio (AudD): {describe_song(song)}"
     system = args.system
 
     if args.listen:
@@ -542,6 +623,10 @@ def main():
     parser.add_argument("--language", default="es",
                         help="Idioma hablado/cantado (es, en, ...) o 'auto' para detectarlo. Por defecto es")
     parser.add_argument("--api-key", help="API key del proveedor")
+    parser.add_argument("--identify", action="store_true",
+                        help="Reconocer la canción por huella de audio (AudD) y añadirla al contexto")
+    parser.add_argument("--identify-only", action="store_true", help="Solo reconocer la canción, sin transcribir")
+    parser.add_argument("--audd-token", help="Token de AudD (o AUDD_API_TOKEN, o --setup)")
     parser.add_argument("--listen", action="store_true",
                         help="Escuchar el audio: análisis local + descripción de un modelo con audio nativo")
     parser.add_argument("--listener", choices=list(LISTENERS),
@@ -561,7 +646,7 @@ def main():
 
     check_ffmpeg()
 
-    if not args.transcribe_only:
+    if not (args.transcribe_only or args.identify_only):
         if args.listener and ENV_KEYS[args.listener] and not get_key(args.listener, args.api_key if args.listener == args.provider else None):
             print(f"Falta API key para {args.listener} (variable {ENV_KEYS[args.listener]}), necesaria para --listener {args.listener}. "
                   "Configúrala con --setup")
