@@ -30,6 +30,31 @@ export GEMINI_API_KEY="AIza..."
 export GROQ_API_KEY="gsk_..."
 ```
 
+## Configurar las APIs (primera vez)
+
+La primera vez que lo ejecutas sin ninguna API configurada, el asistente se abre solo.
+También puedes lanzarlo cuando quieras:
+
+```bash
+python audio_skill.py --setup
+```
+
+Te pregunta, por orden:
+
+1. **API principal (gratis): Gemini.** "¿Tienes una API key?" Si respondes que no, te da el enlace, los pasos para crear la cuenta y la clave, y puede abrir el enlace en tu navegador. Después pegas la clave (no se ve al pegarla).
+2. **Respaldo gratis: Groq.** Lo mismo, por si la principal se agota.
+3. **Respaldo de pago (opcional): OpenAI o Claude.** Lo mismo. Solo se usa si las gratuitas fallan y puede costar dinero.
+
+Puedes saltar cualquier paso con Enter. Las claves se guardan solo en tu equipo, en
+`~/.config/audio_skill/config.json` (permisos 600), nunca en el repositorio. También funcionan las
+variables de entorno y `--api-key`.
+
+Con el `--provider auto` por defecto, el script usa las APIs en ese orden y, si una falla o se
+agota la cuota, pasa a la siguiente automáticamente (avisa cuando entra una de pago). El oyente de
+`--listen` sigue la misma lógica: Gemini, luego OpenAI si lo configuraste, y por último el local
+gratuito. Groq no oye audio, así que como respaldo solo responde sobre el texto. Si indicas
+`--provider` o `--listener` concretos, usa solo ese.
+
 ## Opciones gratuitas
 
 Whisper ya es gratis y corre en tu equipo. Para no pagar nada más:

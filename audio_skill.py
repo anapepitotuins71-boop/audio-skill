@@ -12,11 +12,14 @@ ambiente y voz.
 
 import argparse
 import base64
+import getpass
+import json
 import os
 import subprocess
 import sys
 import tempfile
 import time
+import webbrowser
 from pathlib import Path
 
 SAMPLE_RATE = 16000
@@ -41,7 +44,20 @@ LISTEN_MODELS = {
     "gemini": "gemini-2.5-flash",
     "openai": "gpt-4o-audio-preview",
 }
-LOCAL_LISTEN_MODEL = "MIT/ast-finetuned-audioset-10-10-0.4593"
+CONFIG_PATH = Path(os.getenv("AUDIO_SKILL_CONFIG") or Path.home() / ".config" / "audio_skill" / "config.json")
+PAID = {"openai", "claude"}
+DEFAULT_ORDER = ["gemini", "groq", "openai", "claude"]  # gratis primero, de pago al final
+KEY_INFO = {
+    "gemini": ("Gemini (Google)", "https://aistudio.google.com/apikey",
+               "Inicia sesión con tu cuenta de Google (o crea una) y pulsa «Create API key»."),
+    "groq": ("Groq", "https://console.groq.com/keys",
+             "Crea una cuenta con tu email o Google y pulsa «Create API Key»."),
+    "openai": ("OpenAI", "https://platform.openai.com/api-keys",
+               "Crea una cuenta, añade saldo en Billing y pulsa «Create new secret key»."),
+    "claude": ("Anthropic (Claude)", "https://console.anthropic.com/settings/keys",
+               "Crea una cuenta, añade saldo en Billing y pulsa «Create Key»."),
+}
+LOCAL_LISTEN_MODEL ="MIT/ast-finetuned-audioset-10-10-0.4593"
 OLLAMA_URL = "http://localhost:11434/v1"
 GROQ_URL = "https://api.groq.com/openai/v1"
 
@@ -303,21 +319,118 @@ def process_text(provider, api_key, text, model=None, system=None):
     return PROVIDERS[provider](api_key, text, model=model or DEFAULT_MODELS[provider], system=system)
 
 
+def load_config():
+    try:
+        cfg = json.loads(CONFIG_PATH.read_text())
+    except (OSError, ValueError):
+        cfg = {}
+    cfg.setdefault("keys", {})
+    return cfg
+
+
+def save_config(cfg):
+    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(CONFIG_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(cfg, f, indent=2)
+    os.chmod(CONFIG_PATH, 0o600)
+
+
 def get_key(provider, api_key=None):
+    """Clave por argumento, variable de entorno o la guardada con --setup."""
     if ENV_KEYS[provider] is None:
         return "local"
-    return api_key or os.getenv(ENV_KEYS[provider])
+    return api_key or os.getenv(ENV_KEYS[provider]) or load_config()["keys"].get(provider)
 
 
-def choose_listener(provider, listener=None):
+def yes_no(question, default=False):
+    answer = input(f"{question} [{'S/n' if default else 's/N'}] ").strip().lower()
+    return default if not answer else answer.startswith(("s", "y"))
+
+
+def ask_key(provider, cfg):
+    label, url, steps = KEY_INFO[provider]
+    print(f"\n--- {label} ({'de pago' if provider in PAID else 'gratis'}) ---")
+    if cfg["keys"].get(provider) and not yes_no("Ya tienes una clave guardada. ¿Reemplazarla?"):
+        return
+    if not yes_no(f"¿Tienes una API key de {label}?"):
+        print(f"1. Entra a {url}\n2. {steps}\n3. Copia la clave.")
+        if yes_no("¿Abro el enlace en tu navegador?", default=True):
+            webbrowser.open(url)
+    key = getpass.getpass("Pega la clave aquí (no se verá; Enter para saltar): ").strip()
+    if not key:
+        print("Saltado.")
+    elif " " in key:
+        print("Esa clave no parece válida (tiene espacios). Saltado.")
+    else:
+        cfg["keys"][provider] = key
+        save_config(cfg)
+        print("Clave guardada.")
+
+
+def run_setup():
+    """Asistente: API principal gratis, respaldo gratis y respaldo de pago."""
+    cfg = load_config()
+    print("Configuración de APIs. Se usan en orden: si una falla o se agota, pasa a la siguiente.")
+    print(f"Las claves se guardan solo en tu equipo: {CONFIG_PATH}")
+    ask_key("gemini", cfg)
+    print("\nAhora un respaldo gratis, por si la principal se agota.")
+    ask_key("groq", cfg)
+    print("\nPor último, un respaldo de pago (opcional). Solo se usa si los gratuitos fallan y puede costar dinero.")
+    choice = input("1) OpenAI   2) Claude (Anthropic)   Enter) saltar: ").strip()
+    if choice in ("1", "2"):
+        ask_key("openai" if choice == "1" else "claude", cfg)
+    cfg["order"] = [p for p in DEFAULT_ORDER if cfg["keys"].get(p)]
+    save_config(cfg)
+    print("\nOrden de uso: " + (" → ".join(cfg["order"]) or "ninguna API configurada"))
+
+
+def provider_chain(provider):
+    """Con 'auto': todas las APIs con clave, gratis primero. Si no, solo la indicada."""
+    if provider != "auto":
+        return [provider]
+    order = load_config().get("order", [])
+    names = order + [p for p in DEFAULT_ORDER if p not in order]
+    return [p for p in names if get_key(p)]
+
+
+def listener_chain(main_provider, listener=None):
     if listener:
-        return listener
-    if provider in LISTENERS:
-        return provider
-    for name in ("gemini", "openai"):
-        if os.getenv(ENV_KEYS[name]):
-            return name
-    return "local"
+        return [listener]
+    chain = [main_provider] if main_provider in LISTENERS else []
+    chain += [n for n in ("gemini", "openai") if n not in chain and get_key(n)]
+    return chain + ["local"]
+
+
+def process_with_fallback(chain, args, text, system):
+    for i, name in enumerate(chain):
+        key = get_key(name, args.api_key if name == args.provider else None)
+        if not key:
+            continue
+        if name in PAID and i > 0:
+            print(f"Las APIs anteriores fallaron; usando {name} (de pago).")
+        try:
+            model = args.model if args.provider != "auto" else None
+            return name, process_text(name, key, text, model=model, system=system)
+        except Exception as e:
+            print(f"{name} falló: {str(e)[:200]}", file=sys.stderr)
+    raise SystemExit("Ninguna API pudo responder. Revisa tus claves con: python audio_skill.py --setup")
+
+
+def listen_with_fallback(args, wav_path, main_provider):
+    names = listener_chain(main_provider, args.listener)
+    for i, name in enumerate(names):
+        key = get_key(name, args.api_key if name == args.provider else None)
+        if not key:
+            continue
+        if name in PAID and i > 0:
+            print(f"Los oyentes anteriores fallaron; usando {name} (de pago).")
+        print(f"Escuchando con {name}...")
+        try:
+            return name, LISTENERS[name](key, wav_path, LISTEN_PROMPT)
+        except Exception as e:
+            print(f"{name} falló al escuchar: {str(e)[:200]}", file=sys.stderr)
+    return None, None
 
 
 def build_prompt(context, history, question):
@@ -338,45 +451,44 @@ def handle_audio(wav_path, args):
     if args.transcribe_only:
         return text
 
+    chain = provider_chain(args.provider)
+    main_provider = chain[0] if chain else args.provider
     context = f"Transcripción del audio (Whisper):\n{text}"
     system = args.system
-    listener = None
 
     if args.listen:
         print("Analizando audio...")
         report = analyze_audio(wav_path, segments)
         print(f"\n=== ANÁLISIS LOCAL ===\n{report}\n")
 
-        listener = choose_listener(args.provider, args.listener)
-        print(f"Escuchando con {listener}...")
-        description = LISTENERS[listener](get_key(listener, args.api_key if listener == args.provider else None),
-                                          wav_path, LISTEN_PROMPT)
-        print(f"\n=== LO QUE SE OYE ({listener}) ===\n{description}\n")
-
-        context += f"\n\nAnálisis técnico (librosa):\n{report}\n\nDescripción de un modelo que escuchó el audio ({listener}):\n{description}"
+        listener, description = listen_with_fallback(args, wav_path, main_provider)
+        context += f"\n\nAnálisis técnico (librosa):\n{report}"
+        if description:
+            print(f"\n=== LO QUE SE OYE ({listener}) ===\n{description}\n")
+            context += f"\n\nDescripción de un modelo que escuchó el audio ({listener}):\n{description}"
+            if listener == main_provider and not (args.ask or args.chat or args.system):
+                return description
+        else:
+            print("Ningún oyente pudo escuchar el audio; sigo con la transcripción y el análisis.")
         system = system or LISTEN_SYSTEM
-        if listener == args.provider and not (args.ask or args.chat or args.system):
-            return description
 
-    key = get_key(args.provider, args.api_key)
-    if not key:
-        print(f"Falta API key para {args.provider}")
+    if not any(get_key(p, args.api_key if p == args.provider else None) for p in chain):
+        print(f"Falta API key para {args.provider}. Configúrala con: python audio_skill.py --setup")
         return text
 
     history = []
 
     def ask(question):
-        prompt = build_prompt(context, history, question)
-        print(f"Enviando a {args.provider}...")
-        answer = process_text(args.provider, key, prompt, model=args.model, system=system)
-        print(f"\n=== RESPUESTA ({args.provider}) ===\n{answer}\n")
+        print("Enviando...")
+        used, answer = process_with_fallback(chain, args, build_prompt(context, history, question), system)
+        print(f"\n=== RESPUESTA ({used}) ===\n{answer}\n")
         history.append((question, answer))
         return answer
 
     if not (args.listen or args.ask or args.chat):
-        print(f"Enviando a {args.provider}...")
-        response = process_text(args.provider, key, text, model=args.model, system=system)
-        print(f"\n=== RESPUESTA ({args.provider}) ===\n{response}\n")
+        print("Enviando...")
+        used, response = process_with_fallback(chain, args, text, system)
+        print(f"\n=== RESPUESTA ({used}) ===\n{response}\n")
         return response
 
     response = ask(args.ask or "Describe y resume lo que se oye en el audio.") if (args.ask or not args.chat) else None
@@ -416,8 +528,10 @@ def main():
     parser.add_argument("--file", "-f", help="Archivo de video o audio")
     parser.add_argument("--mic", action="store_true", help="Usar micrófono en tiempo real")
     parser.add_argument("--duration", type=float, help="Segundos de grabación")
-    parser.add_argument("--provider", choices=list(PROVIDERS), default="openai")
-    parser.add_argument("--model", help="Modelo de IA")
+    parser.add_argument("--setup", action="store_true", help="Configurar las API keys (principal, respaldo y de pago)")
+    parser.add_argument("--provider", choices=["auto"] + list(PROVIDERS), default="auto",
+                        help="auto = usa las APIs configuradas en orden (gratis primero) y pasa a la siguiente si una falla")
+    parser.add_argument("--model", help="Modelo de IA (solo con un --provider concreto)")
     parser.add_argument("--system", help="Prompt del sistema")
     parser.add_argument("--transcribe-only", action="store_true", help="Solo transcribir")
     parser.add_argument("--whisper-model", default="base", choices=["tiny", "base", "small", "medium", "large"])
@@ -426,23 +540,29 @@ def main():
                         help="Escuchar el audio: análisis local + descripción de un modelo con audio nativo")
     parser.add_argument("--listener", choices=list(LISTENERS),
                         help="Quién escucha el audio: gemini/openai (nube) o local (gratis, sin conexión). "
-                             "Por defecto gemini u openai si hay clave, si no local")
+                             "Por defecto el primero disponible, con respaldo automático")
     parser.add_argument("--ask", help="Pregunta concreta sobre el audio")
     parser.add_argument("--chat", action="store_true", help="Seguir preguntando por texto sobre el audio")
     parser.add_argument("--max-seconds", type=float, default=300, help="Máximo de segundos a analizar con --listen")
     args = parser.parse_args()
 
+    if args.setup:
+        run_setup()
     if not (args.file or args.mic):
-        parser.print_help()
+        if not args.setup:
+            parser.print_help()
         return
 
     check_ffmpeg()
 
-    if args.listen and not args.transcribe_only:
-        listener = choose_listener(args.provider, args.listener)
-        if not get_key(listener, args.api_key if listener == args.provider else None):
-            print(f"Falta API key para {listener} (variable {ENV_KEYS[listener]}), necesaria para --listen")
+    if not args.transcribe_only:
+        if args.listener and ENV_KEYS[args.listener] and not get_key(args.listener, args.api_key if args.listener == args.provider else None):
+            print(f"Falta API key para {args.listener} (variable {ENV_KEYS[args.listener]}), necesaria para --listener {args.listener}. "
+                  "Configúrala con --setup")
             sys.exit(1)
+        if args.provider == "auto" and not provider_chain("auto") and sys.stdin.isatty():
+            print("No hay ninguna API configurada. Vamos a configurarlas (puedes saltar cualquier paso).")
+            run_setup()
 
     if args.file:
         run_file(args.file, args)
