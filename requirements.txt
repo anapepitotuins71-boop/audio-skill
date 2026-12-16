@@ -1,0 +1,7 @@
+openai-whisper
+sounddevice
+numpy
+soundfile
+openai
+anthropic
+google-generativeai
